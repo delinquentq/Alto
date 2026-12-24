@@ -623,6 +623,9 @@ export class MintStore extends DurableObject<MintEnv> {
       const raw = fromBase64(h.publicRaw);
       const key = await importMintPrivateKey(pkcs8, raw);
       const sig = await signWithMintKey(key, moveStatement(did, to));
+      // Listed now, as for every signature here: anyone may have a key of their own for this DID, which says nothing for it.
+      const { keys } = await allowedKeys(parseDid(did)!, this.#didFetcher());
+      if (!keys.includes(formatKey(storedPublicKey(raw)))) throw new MintError("not-listed", `${did}'s DID document doesn't list your key for it now, or can't be read.`, 403);
       const op = parseDid(did)?.method === "key" ? await signMoveOp(did, to, (data) => signWithMintKey(key, data)) : undefined;
       console.log(JSON.stringify({ src: "alto-cloud", event: "mint-move-signed", did, to }));
       return { did, to, proof: toBase64Url(sig), ...(op ? { op } : {}) };
@@ -703,16 +706,14 @@ export class MintStore extends DurableObject<MintEnv> {
     if (step.step === "begin") {
       if (!Number.isSafeInteger(step.size) || step.size <= 0 || step.size > MAX_PARTS_BUNDLE_BYTES) throw new MintError("too-big", `A build is at most ${MAX_PARTS_BUNDLE_BYTES >> 30} GB.`, 413);
       // Ended or forgotten uploads go first: aborted in R2, which drops their parts.
-      const all = uploads();
-      for (const [id, u] of Object.entries(all)) {
-        if (u.expires < now || u.user === user) {
-          delete all[id];
-          await bucket.resumeMultipartUpload(u.key, u.upload).abort().catch(() => {});
-        }
-      }
+      const gone = Object.entries(uploads()).filter(([, u]) => u.expires < now || u.user === user);
+      for (const [, u] of gone) await bucket.resumeMultipartUpload(u.key, u.upload).abort().catch(() => {});
       const id = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
       const key = `mint-sign/${id}`;
       const upload = await bucket.createMultipartUpload(key);
+      // Read again here: another account's upload may have begun while this one waited.
+      const all = uploads();
+      for (const [old] of gone) delete all[old];
       save({ ...all, [id]: { user, key, upload: upload.uploadId, size: step.size, expires: now + SIGN_PARTS_MS } });
       return { id, partBytes: BUNDLE_PART_BYTES, parts: Math.ceil(step.size / BUNDLE_PART_BYTES) };
     }
@@ -824,9 +825,12 @@ export class MintStore extends DurableObject<MintEnv> {
     });
   }
 
-  /** Where `user`'s own key is kept: "held" was the DID's one key, whoever's, before each account had its own. */
+  /** Where `user`'s own key is kept: "held" is the first account's (the DID's one key, before each account had its own). */
   #slot(user: string): string {
-    return this.ctx.storage.kv.get<Held>("held")?.owner === user ? "held" : `held:${user}`;
+    const kv = this.ctx.storage.kv;
+    const own = `held:${user}`;
+    const first = kv.get<Held>("held");
+    return first?.owner === user || (!first && !kv.get<Held>(own)) ? "held" : own;
   }
 
   /** The keys `user` may sign with here, their own first; not-held when none, so nobody learns which DIDs Mint holds. */
