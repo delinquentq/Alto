@@ -120,7 +120,7 @@ try {
     // The automatic release (--changed runs --if-changed) can't release an app whose key Mint doesn't hold: it fails
     // with what to do (its "skipped:" line is in the release job's summary).
     if (e instanceof MintRefused && e.code === "not-held" && args.includes("--if-changed")) {
-      throw new Error(`app publish ${name}: skipped: ${e.message} Give Mint its key (node apps/mint/cli/mint.ts key add ${did} --key <file.pem>), or list a key Mint makes in its DID document.`);
+      throw new Error(`app publish ${name}: skipped: ${e.message} Have Mint make you one (node apps/mint/cli/mint.ts key create ${did}) and list it in the app's DID document.`);
     }
     throw new Error(`app publish ${name}: Mint didn't sign it: ${e instanceof Error ? e.message : String(e)}`);
   }

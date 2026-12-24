@@ -22,11 +22,8 @@
 //                                      Mint doesn't publish it. A build over 30 MB goes in parts (sign-client.ts).
 //   mint key add <did> --key <file.pem>
 //                                      Mint holds the app's key (its DID document must list it); you're its owner
-//   mint key create <did> [--key <file.pem>]
-//                                      Mint makes a key for the app and holds it, the private half never leaving it; it
-//                                      signs once the app's DID document lists the public half it prints. --key is a key
-//                                      the DID lists now: it signs Mint's challenge here, to prove control, and never
-//                                      leaves this machine. A DID with no document yet (a new app: pnpm app:new) needs none
+//   mint key create <did>              Mint makes you a key for the app and holds it, the private half never leaving it; it
+//                                      signs once the app's DID document lists the public half it prints
 //   mint key carry <old did> <new did>  the key Mint holds for an app's old DID, held for the DID it moves to as well: the
 //                                      new DID's document names the old one (AltoMovedFrom) and lists the key
 //   mint key sign-move <old did> <new did>
@@ -45,7 +42,7 @@
 //
 // Built into one file with `pnpm exec vite build -c apps/mint/cli/vite.config.ts`: dist/mint.mjs. The app publishes it beside its DID
 // document (manifest alto.cli, scripts/app-publish.mjs), and its page shows the line that installs it.
-import { createPrivateKey, sign as cryptoSign } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
@@ -73,10 +70,7 @@ const USAGE = `usage:
   mint sign <file.wbn|dir> [--out <file.wbn>]
                                      sign an app whose key Mint holds, as it is (its manifest's alto.did)
   mint key add <did> --key <file.pem>    Mint holds the app's key; you own it
-  mint key create <did> [--key <file.pem>]
-                                         Mint makes the app a key (--key, one the DID lists, proves control
-                                         here and stays here; none for a DID with no document yet); list it in
-                                         the DID document
+  mint key create <did>                  Mint makes you a key for the app; list it in the DID document
   mint key carry <old did> <new did>    the old DID's key, for the DID it moves to
   mint key sign-move <old did> <new did> the old DID's move proof, signed with the key Mint holds
   mint key remove <did>
@@ -296,39 +290,22 @@ async function main() {
     case "key": {
       const [sub, did, member] = args;
       if (!did) die(USAGE, 2);
-      /** The private key at --key, read here. */
-      const keyFile = () => {
-        if (typeof flags.key !== "string") die(`Name the key: mint key ${sub} <did> --key <file.pem>.`, 2);
+      if (sub === "add") {
+        if (typeof flags.key !== "string") die("Name the key: mint key add <did> --key <file.pem>.", 2);
+        let key: string;
         try {
-          return createPrivateKey(readFileSync(resolve(flags.key as string)));
+          key = createPrivateKey(readFileSync(resolve(flags.key as string))).export({ type: "pkcs8", format: "der" }).toString("base64url");
         } catch {
           return die(`${flags.key} isn't a private key file (PEM).`);
         }
-      };
-      if (sub === "add") {
-        const key = keyFile().export({ type: "pkcs8", format: "der" }).toString("base64url");
         const answer = await call("key-add", { did, key });
         return out(answer, () => say(`Mint ${answer.replaced ? "holds your new key" : "holds the key"} for ${did} (${answer.key}). Sign with: mint sign <file.wbn>`));
       }
       if (sub === "create") {
-        /** Proof of control: Mint's challenge for this DID and account, signed here; only the signature goes. */
-        const proof = async () => {
-          const signer = keyFile();
-          const isP384 = signer.asymmetricKeyType === "ec" && signer.asymmetricKeyDetails?.namedCurve === "secp384r1";
-          if (!isP384 && signer.asymmetricKeyType !== "ed25519") die(`${flags.key} isn't a P-384 or Ed25519 private key.`);
-          const { challenge } = await call("key-challenge", { did });
-          const sig = (
-            isP384
-              ? cryptoSign("sha384", Buffer.from(challenge), { key: signer, dsaEncoding: "ieee-p1363" })
-              : cryptoSign(null, Buffer.from(challenge), signer)
-          ).toString("base64url");
-          return { challenge, sig };
-        };
-        // No --key: a DID with no document yet, which needs no proof.
-        const answer = await call("key-create", { did, ...(flags.key === undefined ? {} : await proof()) });
+        const answer = await call("key-create", { did });
         return out(answer, () => {
           say(`Mint made a key for ${did}: ${answer.key}`);
-          say(`It signs once ${did}'s DID document lists it, in verificationMethod and assertionMethod:`);
+          say(`It signs once ${did}'s DID document lists it, in verificationMethod and assertionMethod (under another #name when it has a #mint):`);
           say(JSON.stringify({ id: `${did}#mint`, type: "Multikey", controller: did, publicKeyMultibase: answer.key }, null, 2));
         });
       }
