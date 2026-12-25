@@ -174,7 +174,7 @@ export async function moveOld(chats: Here[], to: To, tell: (done: number) => voi
       if (!old) continue;
       const { original, found } = await moveOne(old, to);
       to.compared(id, { at: old.head.at, title: old.title, original, found });
-      if (found === "title") throw new CloudError("title", "Your account has every message of it, and more. Only its title, or the app it is about, is different there.");
+      if (found === "title") throw new CloudError("title", "Your account has every message of it. Only its title, or the app it is about, is different there.");
     } catch (why) {
       not.push({ id, title: old?.head.title ?? "", why });
       if (old && why instanceof CloudError && why.code === "differs" && typeof why.details.at === "number") to.compared(id, { at: old.head.at, title: old.title, original: why.details.at, found: "apart" });
