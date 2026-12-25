@@ -11,6 +11,7 @@ import { currentConnectionPrompt, onConnectionPrompts } from "./connections-acco
 import { currentLeavePrompt, onLeavePrompts } from "./dbcr";
 import { currentConnectPrompt, onConnectPrompts } from "./dbat";
 import { currentNetworkPrompt, onNetworkPrompts } from "./network-question";
+import { currentPressPrompt, onPressPrompts } from "./press-question";
 import { currentAgentAttachPrompt, currentAgentStartPrompt, onAgentAttachPrompts, onAgentStartPrompts } from "./agent-start";
 
 /** In the order they show. */
@@ -20,6 +21,7 @@ export const PROMPT_KINDS = [
   { kind: "owner", current: currentOwnerPrompt, on: onOwnerPrompts },
   { kind: "delete", current: currentDeletePrompt, on: onDeletePrompts },
   { kind: "home", current: currentHomePrompt, on: onHomePrompts },
+  { kind: "press", current: currentPressPrompt, on: onPressPrompts },
   { kind: "add", current: currentAddPrompt, on: onAddPrompts },
   { kind: "url-install", current: currentUrlInstallPrompt, on: onUrlInstallPrompts },
   { kind: "connection", current: currentConnectionPrompt, on: onConnectionPrompts },

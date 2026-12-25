@@ -20,7 +20,7 @@ export const unpressed = (app: Pick<InstalledApp, "fromLink"> | undefined): bool
 export const addedByPerson = (appId: string): Promise<void> => updateApp(appId, { fromLink: undefined, brought: undefined }, { notify: true, when: (app) => !!(app.fromLink || app.brought) });
 
 /** The person pressed in Alto for the app: opened it from Alto's own pages, joined one of its files or accepted an invite to one. As good as a press in it. */
-export const pressedInAlto = (appId: string): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed });
+export const pressedInAlto = (appId: string, notify = false): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed, notify });
 
 /** When the person last clicked or typed in the shell's own page: that press is the shell's, though the browser counts it for every frame. */
 let shellInput = -Infinity;
@@ -199,28 +199,13 @@ function maybePressed(iframe: HTMLIFrameElement): void {
   }, LOOK_MS);
 }
 
-/** Settles at the person's next press in `iframe`: one from before this was asked doesn't count. Rejects with `signal`'s reason. */
-export function nextPress(iframe: HTMLIFrameElement, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let fresh = false;
-    const end = () => (clearInterval(timer), signal.removeEventListener("abort", gone));
-    const gone = () => (end(), reject(signal.reason));
-    const timer = setInterval(() => {
-      if (!pressedIn(iframe)) fresh = true;
-      else if (fresh) (end(), resolve());
-    }, LOOK_MS);
-    if (signal.aborted) gone();
-    else signal.addEventListener("abort", gone);
-  });
-}
-
 /**
- * Settles at the person's first press in `iframe`, which runs `app`, or in the app anywhere else (another tab, another
- * window), and keeps it. Rejects with `signal`'s reason.
+ * Settles at the person's first press in the frame of `presses`, which runs `app`, or in the app anywhere else (another
+ * tab, another window; or their yes to Alto's question, sandbox.ts), and keeps it. Rejects with `signal`'s reason.
  */
-export function firstPress(iframe: HTMLIFrameElement, app: Pick<InstalledApp, "id">, signal: AbortSignal): Promise<void> {
+export function firstPress(presses: FramePresses, app: Pick<InstalledApp, "id">, signal: AbortSignal): Promise<void> {
   // Kept first: what waited reads the record.
-  const here = nextPress(iframe, signal).then(() => updateApp(app.id, { fromLink: "pressed" }, { when: unpressed, notify: true }).catch(() => {}));
+  const here = presses.next(signal).then(() => pressedInAlto(app.id, true).catch(() => {}));
   const elsewhere = new Promise<void>((resolve) => {
     const look = () =>
       void getApp(app.id).then((now) => {

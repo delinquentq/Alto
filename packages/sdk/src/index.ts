@@ -2486,14 +2486,15 @@ export const alto = {
   /**
    * With a DID, for the person's store alone (its manifest's alto.roles has "store", and they picked it in Alto's
    * Settings): asks Alto to add the app of that did:web or did:plc, or of a did:key that Alto's own catalog lists. Only from the person's press. Alto reads the newest build
-   * from the app's own feed, asks the person, and adds it without opening it; one they have opens. Rejects with "not-store" in any other
+   * from the app's own feed, asks the person, and adds it without opening it; one they have opens (Alto asks first when it isn't sure of the press, see below). Rejects with "not-store" in any other
    * app, "declined" when they say no, and "no-build" when no build can be read.
    *
    * With a bundle, for any app:
    * hands Alto a signed app bundle (.wbn bytes), such as an app this one made. Called on the person's press, one at a
    * press, it opens in a tab at once, only opened: a bar over it says that this app handed it over and who made it, and
    * has Add. One the person has already opens as it is, and Alto asks before a newer release replaces it. Without a press,
-   * Alto asks first, and this rejects with "declined" when they say no. It runs as any app does: its own sandbox, its own
+   * or when Alto isn't sure of it, Alto asks first, and this rejects with "declined" when they say no: Safari and Firefox
+   * don't say where a press was, so it asks more often there. It runs as any app does: its own sandbox, its own
    * data, and its manifest's alto.network. The answer is the same whether the person had the app or not.
    */
   async install(app: string | ArrayBuffer): Promise<{ name: string; did: string }> {

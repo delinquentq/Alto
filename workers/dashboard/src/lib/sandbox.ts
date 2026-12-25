@@ -43,8 +43,9 @@ import { serveLiveFile } from "../livefile/serve";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { appForLaunch, noteOpen, updateNow } from "./updates";
 import { whenQuiet } from "./build-moves";
-import { firstPress, framePresses, nextPress, type Press, pressedIn, TELLS_PRESS, unpressed, waitsForPress } from "./first-open";
+import { firstPress, framePresses, type Press, pressedIn, pressedInAlto, TELLS_PRESS, unpressed, waitsForPress } from "./first-open";
 import { holds } from "./let-go";
+import { askPress } from "./press-question";
 import { alreadyOffered } from "./offered";
 import { PRODUCT_NAME } from "../name";
 import { appVisible } from "./pwa";
@@ -1099,12 +1100,31 @@ export function launch(
   const abort = new AbortController();
   // An app a link brought waits for the person's first press in it for whatever needs one (first-open.ts).
   const waiting = unpressed(app);
-  const pressed = waiting ? firstPress(iframe, app, abort.signal) : Promise.resolve();
+  /** The person's presses in this app. */
+  const presses = framePresses(iframe);
+  const pressed = waiting ? firstPress(presses, app, abort.signal) : Promise.resolve();
   pressed.catch(() => {});
+  /**
+   * Something waits for the first press, in a browser that doesn't say where a press was: where the person seems to have
+   * pressed here and it isn't sure (another app is in sight too), Alto asks, once a launch. A no: a sure press still counts.
+   */
+  let unsure: ReturnType<typeof setInterval> | undefined;
+  const askIfUnsure = () => {
+    if (!waiting || TELLS_PRESS || unsure) return;
+    unsure = setInterval(() => {
+      if (presses.latest()) return clearInterval(unsure);
+      if (!pressedIn(iframe)) return;
+      clearInterval(unsure);
+      void presses.settled().then(async () => {
+        if (!presses.latest() && !disposed && (await showing(() => askPress(app, "start")))) await pressedInAlto(app.id, true);
+      }).catch(() => {});
+    }, 500);
+  };
   let stopMove: (() => void) | undefined;
-  // A press in a file someone shared with the person is their yes to its app knowing who they are, as Join is.
+  // A press in a file someone shared with the person is their yes to its app knowing who they are, as Join is: a sure
+  // one, so with none it isn't told.
   const file = app.fromLink && !embed && parseLiveWorkerId(liveFile?.actor)?.host === CLOUD ? liveFile!.actor : undefined;
-  if (file) void nextPress(iframe, abort.signal).then(() => currentApp()).then((a) => tellAgreed(backendApp(a), file)).catch(() => {});
+  if (file) void presses.next(abort.signal).then(() => currentApp()).then((a) => tellAgreed(backendApp(a), file)).catch(() => {});
   // Its hosts are allowed from then on, for a page that was told its build before.
   if (waiting && app.network?.length) void pressed.then(() => currentApp()).then((a) => uploadedBuild(backendApp(a))).catch(() => {});
   // A file on this device it began on moves to the person's host after that, as a first open's does before the page
@@ -1539,8 +1559,6 @@ export function launch(
   /** The person pressed what Chat offers for their old conversations (old-chats.ts), in this launch. */
   let takesChats = false;
   const tapWatch = declares(app.apis, "sign-in") ? setInterval(() => clickedIn(iframe) && (tappedAt = Date.now()), 250) : undefined;
-  /** The person's presses in this app. */
-  const presses = framePresses(iframe);
   /** What may be signed of their words in it (sign-words.ts). */
   const signs = declares(app.apis, "agents") && !embed ? new Signs() : undefined;
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void): Promise<void> => {
@@ -1600,6 +1618,7 @@ export function launch(
         (msg as { pressed?: boolean }).pressed = (msg as { did?: unknown }).did === undefined ? !!press?.spend() : !!press || likely;
       }
       if (waitsForPress(app, msg, liveFile?.actor)) {
+        askIfUnsure();
         try {
           await pressed;
         } catch {
@@ -2237,6 +2256,7 @@ export function launch(
     embeds?.dispose();
     clearInterval(tapWatch);
     presses.stop();
+    clearInterval(unsure);
     clearTimeout(badgeTimer);
     stopCapPorts();
     clearTimeout(timer);

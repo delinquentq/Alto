@@ -20,6 +20,7 @@ import { answerHomePrompt, type HomePrompt, type WithoutQuestion } from "../lib/
 import { answerAddPrompt, type AddPrompt } from "../lib/add-question";
 import { answerUrlInstallPrompt, type UrlInstallPrompt } from "../lib/install-question";
 import { answerNetworkPrompt, promptLayerMounted, type NetworkUpdatePrompt } from "../lib/network-question";
+import { answerPressPrompt, type PressPrompt } from "../lib/press-question";
 import { onAnyPrompt, shownPrompt, shownValue, type PromptKind } from "../lib/prompt-kinds";
 import { addWithKey, addWithSignIn, answerConnectionPrompt, type ConnectionPrompt } from "../lib/connections-account";
 import { gb } from "../../../cloud/blobs";
@@ -80,6 +81,10 @@ function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
     case "home": {
       const p = value as HomePrompt;
       return p.other === undefined ? <WithoutHostDialog key={p.id} prompt={p} /> : <OtherFileDialog key={p.id} prompt={p} />;
+    }
+    case "press": {
+      const p = value as PressPrompt;
+      return <PressDialog key={p.id} prompt={p} />;
     }
     case "add": {
       const p = value as AddPrompt;
@@ -571,6 +576,30 @@ function AddDialog({ prompt }: { prompt: AddPrompt }) {
         </button>
         <button type="button" disabled={!armed} onClick={() => answer(true)}>
           {update ? "Update" : have ? "Open" : "Add"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** "Start Snake?": Alto couldn't tell that the person pressed in the app (press-question.ts). Escape or Not now: nothing happens. */
+function PressDialog({ prompt }: { prompt: PressPrompt }) {
+  const answered = useRef(false);
+  const armed = useArmed();
+  const answer = (yes: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    answerPressPrompt(prompt.id, yes);
+  };
+  return (
+    <Dialog onClose={() => answer(false)} heading={prompt.ask.heading} icon={<AppIcon name={prompt.name} icon={prompt.icon} appKey={prompt.appKey} />} description={<p>{prompt.by}</p>}>
+      <p className={noticeLine}>{prompt.ask.text}</p>
+      <div className={dialogActions}>
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Not now
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          {prompt.ask.yes}
         </button>
       </div>
     </Dialog>
