@@ -13,7 +13,7 @@ import type { Brought } from "../backend/src/host";
 import { cut, cutAll, cutOutput, cutTo } from "./assistant";
 import { attach } from "./files";
 import type { OldChatHere, OldChatsAsk, OldChatsHere } from "../../../workers/dashboard/src/lib/old-chats.ts";
-import { NotReached, type Line } from "./original";
+import { NotReached, type Found, type Line } from "./original";
 
 /** One as Alto keeps it: each message with the one it follows. */
 interface Old {
@@ -105,8 +105,9 @@ export interface OldChat {
   title: string;
   at: number;
 }
+const UNTITLED = "A conversation";
 /** What they are, the newest first: from the person's press. */
-export const listOld = async (): Promise<OldChat[]> => (await ask<{ chats: (Omit<OldChat, "title"> & { title?: string })[] }>({ take: true })).chats.map((c) => ({ ...c, title: c.title || "A conversation" }));
+export const listOld = async (): Promise<OldChat[]> => (await ask<{ chats: (Omit<OldChat, "title"> & { title?: string })[] }>({ take: true })).chats.map((c) => ({ ...c, title: c.title || UNTITLED }));
 /**
  * Asks whether these may be deleted from this browser: Alto does, by its own list of them, and only what they say yes to can
  * be. Undefined where Alto's page is from before it asked (it needs a reload): then nothing is deleted.
@@ -118,7 +119,8 @@ export const dropOld = async ({ id, at }: Here): Promise<boolean> => {
   return !refused && !here.some((c) => c.id === id);
 };
 
-async function chatOf(id: string, move?: true): Promise<{ head: Brought; messages: Message[]; lines: Line[] } | undefined> {
+/** `title`: as the list has it. */
+async function chatOf(id: string, move?: true): Promise<{ head: Brought; title: string; messages: Message[]; lines: Line[] } | undefined> {
   const { chat } = await ask<{ chat?: Old }>({ take: id, ...(move && { move }) }, 120_000);
   if (!chat) return undefined;
   const messages: Message[] = [];
@@ -126,14 +128,15 @@ async function chatOf(id: string, move?: true): Promise<{ head: Brought; message
   const first = messages.find((m) => m.from === "person");
   return {
     head: { id: idOf(chat.id), title: chat.title || (first?.from === "person" && first.text) || "", at: chat.at, ...(chat.made && { made: chat.made }) },
+    title: chat.title || UNTITLED,
     messages,
     lines: [{ message: "", value: { id: chat.id, title: chat.title, custom: chat.custom, at: chat.at } }, ...chat.messages.map((m) => ({ message: idOf(m.message.id), value: m }))],
   };
 }
-/** One as it is in this browser now, line by line, and of when. */
-export const originalHere = async (id: string): Promise<{ at: number; lines: Line[] } | undefined> => {
+/** One as it is in this browser now, line by line, of when, and its title in the list. */
+export const originalHere = async (id: string): Promise<{ at: number; title: string; lines: Line[] } | undefined> => {
   const old = await chatOf(id);
-  return old && { at: old.head.at, lines: old.lines };
+  return old && { at: old.head.at, title: old.title, lines: old.lines };
 };
 /** What was said in one, to read it here. */
 export const readOld = async (id: string): Promise<Message[]> => (await chatOf(id))?.messages ?? [];
@@ -144,23 +147,37 @@ const BATCH = 700_000;
 /** One that isn't in the account whole, and why. */
 export type NotMoved = { id: string; title: string; why: unknown };
 
+/** What a copy here was found to be, as it was `at` and with this `title`, against the account's original of `original`: as inAccount says, or "apart", with neither having all of the other. */
+export type Compared = { at: number; title: string; original: number; found: Found | "apart" };
+
+interface To {
+  place: (chat: string, at: number, lines: Line[]) => Promise<{ at: number; send: boolean; found: Found }>;
+  bring: (chat: Brought, messages: Message[], last: boolean) => Promise<{ had: boolean }>;
+  keep: (chat: string, at: number, lines: Line[]) => Promise<{ at: number; sums: string[] }>;
+  whole: (chat: string, at: number, sums: string[]) => Promise<void>;
+  /** Hears what each was compared to be. */
+  compared: (id: string, as: Compared) => void;
+}
+
 /**
  * Moves these; `tell` hears how many were tried. Each is there twice then: as Chat goes on with it, and its original, which
  * the account has whole before `whole` says so. One that can't be moved doesn't keep the others back, but where nothing
  * gets through any more the rest isn't tried. Answers those that aren't there whole.
  */
-export async function moveOld(chats: Here[], to: { place: (chat: string, at: number, lines: Line[]) => Promise<number>; bring: (chat: Brought, messages: Message[], last: boolean) => Promise<{ had: boolean }>; keep: (chat: string, at: number, lines: Line[]) => Promise<{ at: number; sums: string[] }>; whole: (chat: string, at: number, sums: string[]) => Promise<void> }, tell: (done: number) => void): Promise<NotMoved[]> {
+export async function moveOld(chats: Here[], to: To, tell: (done: number) => void): Promise<NotMoved[]> {
   const not: NotMoved[] = [];
   for (const [i, { id }] of chats.entries()) {
-    let title = "";
+    let old: Awaited<ReturnType<typeof chatOf>>;
     try {
-      const old = await chatOf(id, true);
+      old = await chatOf(id, true);
       // Deleted meanwhile.
       if (!old) continue;
-      title = old.head.title;
-      await moveOne(old, to);
+      const { original, found } = await moveOne(old, to);
+      to.compared(id, { at: old.head.at, title: old.title, original, found });
+      if (found === "title") throw new CloudError("title", "Your account has every message of it, and more. Only its title, or the app it is about, is different there.");
     } catch (why) {
-      not.push({ id, title, why });
+      not.push({ id, title: old?.head.title ?? "", why });
+      if (old && why instanceof CloudError && why.code === "differs" && typeof why.details.at === "number") to.compared(id, { at: old.head.at, title: old.title, original: why.details.at, found: "apart" });
       if (unreached(why)) return [...not, ...chats.slice(i + 1).map(({ id }) => ({ id, title: "", why }))];
     } finally {
       tell(i + 1);
@@ -172,8 +189,10 @@ export async function moveOld(chats: Here[], to: { place: (chat: string, at: num
 /** Whether nothing gets through to the account: a request never got there, or a command was lost with its connection. */
 const unreached = (e: unknown) => e instanceof NotReached || (e instanceof StatewireSendError && ["lost", "aborted", "expired"].includes(e.failure.fate));
 
-async function moveOne({ head, messages, lines }: NonNullable<Awaited<ReturnType<typeof chatOf>>>, to: Parameters<typeof moveOld>[1]): Promise<void> {
+/** Of when the account's original is then, and what it has of this one. */
+async function moveOne({ head, messages, lines }: NonNullable<Awaited<ReturnType<typeof chatOf>>>, to: To): Promise<{ original: number; found: Found }> {
   const place = await to.place(head.id, head.at, lines);
+  if (!place.send) return { original: place.at, found: place.found };
   let some: Message[] = [];
   let size = 0;
   for (const m of messages) {
@@ -186,6 +205,7 @@ async function moveOne({ head, messages, lines }: NonNullable<Awaited<ReturnType
     size += n;
   }
   await to.bring(head, some, true);
-  const { at, sums } = await to.keep(head.id, place, lines);
+  const { at, sums } = await to.keep(head.id, place.at, lines);
   await to.whole(head.id, at, sums);
+  return { original: at, found: "all" };
 }
