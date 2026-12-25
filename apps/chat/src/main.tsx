@@ -368,6 +368,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     const chats = listed ? await listOld() : undefined;
     const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld());
     setOld(here.length ? { here, asked: true, ...(chats && { chats }) } : undefined);
+    return chats;
   };
   const readOne = (chat: OldChat) => {
     go(undefined);
@@ -393,9 +394,17 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     await dropThese(chats).finally(() => (dropping.current = false));
   }
   async function dropThese(chats: Here[]) {
-    const may = await mayDrop(chats).catch((e: unknown) => (problem(e), false));
-    if (may === undefined) return setToasts([{ id: Date.now(), text: "Nothing was deleted: this Alto page is from before an update. Reload it, then delete them.", problem: true }]);
-    if (!may) return void (await oldAgain(!!old?.chats).catch(problem));
+    const may = await mayDrop(chats).catch((e: unknown) => (problem(e), "no" as const));
+    if (may === "reload") return setToasts([{ id: Date.now(), text: "Nothing was deleted: this Alto page is from before an update. Reload it, then delete them.", problem: true }]);
+    if (may === "gone") {
+      setToasts([{ id: Date.now(), text: `Nothing was deleted: ${chats.length === 1 ? "it" : "they"} changed or went away in another tab.`, problem: true }]);
+      const open = chats.find((c) => c.id === reading?.chat.id);
+      const now = await oldAgain(!!open || !!old?.chats).catch(problem);
+      // The open one as it is now, so Delete is for that.
+      const again = open && now?.find((c) => c.id === open.id);
+      return again ? readOne(again) : open && setReading(undefined);
+    }
+    if (may === "no") return void (await oldAgain(!!old?.chats).catch(problem));
     keep("old-chats", "asked");
     // Reading a long one takes seconds.
     setToasts(chats.some((c) => kind(c) !== "here") ? [{ id: Date.now(), text: "Checking what your account has before anything is deleted…", busy: true }] : []);
