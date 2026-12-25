@@ -20,6 +20,7 @@ import { deleteChat, getChat, listChats, type Chat } from "./chats";
 import { CloudError } from "./cloud";
 import { getDevApp, letIntoDraft } from "./dev-apps";
 import { TELLS_PRESS, type FramePresses } from "./first-open";
+import { fileName } from "./shown-name";
 
 /** The Chat app, by its DID. */
 const CHAT = "did:web:alto-os.com:apps:chat";
@@ -74,7 +75,7 @@ export function oldChats(did: string, presses: FramePresses, ask: ChatsAsk): (wh
     try {
       const wanted = new Map(list.flatMap((c) => (isHere(c) ? [[c.id, c.at] as const] : [])));
       const chats = (await listChats()).filter((c) => real(c) && wanted.get(c.id) === c.at);
-      const may = chats.length > 0 && (await ask.drop(chats.map((c) => c.title?.trim() || "A conversation")));
+      const may = chats.length > 0 && (await ask.drop(chats.map((c) => fileName(c.title) ?? "A conversation")));
       if (may) for (const { id, at } of chats) going.set(id, at);
       return { ...(await count()), may };
     } finally {

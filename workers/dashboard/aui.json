@@ -1,6 +1,6 @@
 {
   "app": "appos",
   "origin": "https://appos.assistant-ui.workers.dev",
-  "environments": { "dev": { "clientId": "http://localhost:10031" } },
+  "environments": { "dev": { "clientId": "http://localhost:12831" } },
   "client": { "name": "Alto", "deviceLogin": true }
 }
