@@ -1613,11 +1613,16 @@ export function launch(
       }
       // Chat's alone, on the person's own home file: in one shared with them it would be giving their conversations away.
       if (msg.type === "alto:old-chats") {
-        const { mayTakeChats, oldChats } = await import("./old-chats");
-        if (embed || !mayTakeChats(app.bundleId) || !liveFile || !(await getLiveFile(liveFile.id))?.home) return reply({ error: "forbidden", message: "Only Chat takes Alto's conversations along." });
-        const asked = (question: () => Promise<boolean>) => showing(question).catch(() => false);
-        chatsCall ??= oldChats(app.bundleId, presses, { read: () => asked(() => askReadChats(app)), drop: (titles) => asked(() => askDropChats(app, titles)) });
-        return chatsCall(msg).then(reply, (e: unknown) => reply(told(e)));
+        // Whatever goes wrong is told: Chat waits for the answer, as a question to the person may stand long.
+        try {
+          const { mayTakeChats, oldChats } = await import("./old-chats");
+          if (embed || !mayTakeChats(app.bundleId) || !liveFile || !(await getLiveFile(liveFile.id))?.home) return reply({ error: "forbidden", message: "Only Chat takes Alto's conversations along." });
+          const asked = (question: () => Promise<boolean>) => showing(question).catch(() => false);
+          chatsCall ??= oldChats(app.bundleId, presses, { read: () => asked(() => askReadChats(app)), drop: (titles) => asked(() => askDropChats(app, titles)) });
+          return reply(await chatsCall(msg));
+        } catch (e) {
+          return reply(told(e));
+        }
       }
       // And a draft's page. A new one shows by itself as it is made (app-drafts.ts).
       if (msg.type === "alto:drafts-open" && !clickedIn(iframe)) {
