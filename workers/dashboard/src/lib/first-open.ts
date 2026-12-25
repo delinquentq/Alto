@@ -48,6 +48,16 @@ export function pressedIn(iframe: HTMLIFrameElement): boolean {
   return (activation?.isActive ?? true) && performance.now() - shellInput > ACTIVATION_MS && (document.activeElement === iframe || (document.activeElement?.tagName !== "IFRAME" && alone(iframe)));
 }
 
+/**
+ * Whether a frame that told of a press at `toldAt` may well have had it: a press counts now, and none was in Alto. For where
+ * pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another app in sight nothing else
+ * says which it was. The frame's page can make it up, so only a question may follow.
+ */
+export function mayBePressed(toldAt: number): boolean {
+  const now = performance.now();
+  return !!activation?.isActive && now - toldAt <= 1500 && now - shellInput > ACTIVATION_MS;
+}
+
 /** Whether this browser says of a message whether the person just pressed in the frame it is from. */
 export const TELLS_PRESS = typeof MessageEvent !== "undefined" && "userActivation" in MessageEvent.prototype;
 /** Longer than one press keeps a frame active in any browser: active for longer, the person pressed again. */
