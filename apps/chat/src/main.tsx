@@ -26,8 +26,8 @@ import type { Commands } from "../backend/src/host";
 import { answer, isCut, type Progress } from "./assistant";
 import { canDictate, dictate } from "./dictate";
 import { ACCEPT, attach } from "./files";
-import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, type Here, type OldChat } from "./old";
-import { accountHas, keepOriginal, originalFile, originalHas, originalOf, placeFor } from "./original";
+import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, type Compared, type Here, type OldChat } from "./old";
+import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 const newId = () => crypto.randomUUID();
@@ -314,26 +314,51 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     originalHas(worker, moved).then((messages) => current && setCovers({ of: `${moved} ${head!.original}`, messages }), () => {});
     return () => void (current = false);
   }, [worker, moved, head?.original]);
-  /** Of when this browser's copies were as they moved, and of when the account has them since. */
-  const [brought, setBrought] = useState(() => kept<Record<string, { at: number; original: number }>>("brought") ?? {});
-  /** Those a delete found otherwise here than in the account, though nothing was added: a new title, a new draft. */
-  const [changed, setChanged] = useState<readonly string[]>([]);
+  /** What this browser's copies were compared to be, as they were then and with the original the account had then. */
+  const [compared, setCompared] = useState(() => kept<Record<string, Compared>>("compared") ?? {});
+  const compare = (id: string, as: Compared) =>
+    setCompared((all) => {
+      const now = { ...all, [id]: as };
+      keep("compared", now);
+      return now;
+    });
   const kind = ({ id, at }: Here): Kept => {
     const there = state.chats.find((c) => c.id === idOf(id));
     if (!there) return "here";
     const { original } = there;
     if (original === undefined) return "part";
-    if (original < at || changed.includes(id)) return "older";
-    // One of a later time may be another browser's, unless it is the one that this browser's own move put there.
-    return original === at || (brought[id]?.at === at && brought[id].original === original) ? "whole" : "unknown";
+    // It holds as long as neither changed. A new title leaves the time as it was, so the list's is looked at too.
+    const as = compared[id];
+    const title = old?.chats?.find((c) => c.id === id)?.title;
+    if (as?.at === at && as.original === original && (title === undefined || title === as.title)) return as.found === "all" ? "whole" : as.found === "missing" ? "older" : as.found;
+    // The account's may be another browser's.
+    return original < at ? "older" : "unknown";
   };
-  const toMove = old?.here.filter((c) => kind(c) !== "whole") ?? [];
+  const isIn = (c: Here) => ["whole", "more"].includes(kind(c));
+  const toMove = old?.here.filter((c) => !isIn(c) && !["title", "apart"].includes(kind(c))) ?? [];
   // Once some have moved, those the account has whole; before, all of them.
-  const whole = old?.here.filter((c) => kind(c) === "whole") ?? [];
+  const whole = old?.here.filter(isIn) ?? [];
   const toDrop = whole.length ? whole : (old?.here ?? []);
   useEffect(() => {
     if (canEdit) void hereOld().then((here) => here.length && setOld({ here, asked: !!kept("old-chats") }), () => {});
   }, [canEdit]);
+  const dropping = useRef(false);
+  // An old tab of Alto may have gone on with one: read again when the person comes back here.
+  const look = useRef(() => {});
+  look.current = () => {
+    if (!canEdit || old?.moving || dropping.current) return;
+    void (async () => {
+      const chats = old?.chats && (await listOld());
+      const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld());
+      setOld((o) => (o?.moving || dropping.current ? o : here.length ? { here, asked: o?.asked ?? !!kept("old-chats"), ...(chats && { chats }) } : undefined));
+    })().catch(() => {});
+  };
+  useEffect(() => {
+    const back = () => document.visibilityState === "visible" && look.current();
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => (window.removeEventListener("focus", back), document.removeEventListener("visibilitychange", back));
+  }, []);
   useEffect(() => void (open && setReading(undefined)), [open]);
   const oldAgain = async (listed: boolean) => {
     const chats = listed ? await listOld() : undefined;
@@ -349,15 +374,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     keep("old-chats", "asked");
     const tell = (done: number) => setOld((o) => o && { ...o, asked: true, moving: { done, all: chats.length } });
     tell(0);
-    const from = new Map<string, number>();
-    const now = { ...brought };
-    const not = await moveOld(chats, { place: (chat, at, lines) => (from.set(chat, at), placeFor(worker, chat, at, lines, changed.some((id) => idOf(id) === chat))), bring: commands.bring, keep: (chat, at, lines) => keepOriginal(worker, chat, at, lines), whole: async (chat, original, sums) => {
-      await commands.whole(chat, original, sums);
-      for (const { id } of chats) if (idOf(id) === chat) now[id] = { at: from.get(chat)!, original };
-    } }, tell);
-    keep("brought", now);
-    setBrought(now);
-    setChanged((ids) => ids.filter((id) => !chats.some((c) => c.id === id) || not.some((n) => n.id === id)));
+    const not = await moveOld(chats, { place: (chat, at, lines) => placeFor(worker, chat, at, lines, Object.entries(compared).some(([id, as]) => idOf(id) === chat && as.found === "missing")), bring: commands.bring, keep: (chat, at, lines) => keepOriginal(worker, chat, at, lines), whole: commands.whole, compared: compare }, tell);
     if (!not.length) setToasts([{ id: Date.now(), text: `Your account has ${chats.length === 1 ? "it" : `all ${chats.length}`} now, whole.` }]);
     else {
       const names = not.flatMap(({ title }) => (title ? [`“${title}”`] : []));
@@ -368,31 +385,40 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
   }
   /** Deletes these here, once the person said yes to Alto, one by one. What the list said the account has, the account is asked for again first. */
   async function drop(chats: Here[]) {
+    dropping.current = true;
+    await dropThese(chats).finally(() => (dropping.current = false));
+  }
+  async function dropThese(chats: Here[]) {
     const may = await mayDrop(chats).catch((e: unknown) => (problem(e), false));
     if (may === undefined) return setToasts([{ id: Date.now(), text: "Nothing was deleted: this Alto page is from before an update. Reload it, then delete them.", problem: true }]);
     if (!may) return void (await oldAgain(!!old?.chats).catch(problem));
     keep("old-chats", "asked");
     // Reading a long one takes seconds.
     setToasts(chats.some((c) => kind(c) !== "here") ? [{ id: Date.now(), text: "Checking what your account has before anything is deleted…", busy: true }] : []);
-    const left = { missing: 0, added: 0, silent: 0 };
+    const left = { missing: 0, title: 0, added: 0, silent: 0 };
     for (const c of chats) {
       const said = kind(c);
       try {
-        const compare = said === "whole" || said === "unknown";
-        const now = compare ? await originalHere(c.id) : undefined;
+        const check = ["whole", "more", "title", "unknown"].includes(said);
+        const now = check ? await originalHere(c.id) : undefined;
         // Gone already, in another tab.
-        if (compare && !now) continue;
-        const has = said === "here" || (now ? await accountHas(worker, idOf(c.id), now.lines) : (await readAll(worker, idOf(c.id))).length > 0);
-        if (now && !has) setChanged((ids) => [...ids, c.id]);
-        if (!has) left.missing++;
+        if (check && !now) continue;
+        let found: Found = "all";
+        if (now) {
+          const is = await inAccount(worker, idOf(c.id), now.lines, true);
+          compare(c.id, { at: now.at, title: now.title, original: is.at, found: is.found });
+          found = is.found;
+        } else if (said !== "here" && !(await readAll(worker, idOf(c.id))).length) found = "missing";
+        if (found === "missing") left.missing++;
+        else if (found === "title" && said !== "title") left.title++;
         else if (!(await dropOld(c))) left.added++;
         else if (reading?.chat.id === c.id) setReading(undefined);
       } catch {
         left.silent++;
       }
     }
-    const kept = left.missing + left.added + left.silent;
-    const why = left.silent ? "your account didn't answer, so it isn't sure what it has" : left.missing ? "something in this browser isn't in your account" : "something was added since you were asked";
+    const kept = left.missing + left.title + left.added + left.silent;
+    const why = left.silent ? "your account didn't answer, so it isn't sure what it has" : left.missing ? "something in this browser isn't in your account" : left.title ? "its title, or the app it is about, is different in your account" : "something was added since you were asked";
     setToasts([{ id: Date.now(), ...(kept ? { text: `${chats.length === 1 ? "It wasn't" : `${conversations(kept)} ${kept === 1 ? "wasn't" : "weren't"}`} deleted: ${why}.`, problem: true } : { text: "Deleted from this browser." }) }]);
     await oldAgain(!!old?.chats).catch(problem);
   }
@@ -482,8 +508,8 @@ function dayOf(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** Where a conversation of Alto's earlier chat is, besides in this browser: nowhere, in the account with long steps cut and big pictures smaller, there but not as it is here now, there in a later version that nobody compared with this one, or whole. */
-type Kept = "here" | "part" | "older" | "unknown" | "whole";
+/** Where a conversation of Alto's earlier chat is, besides in this browser: nowhere, in the account with long steps cut and big pictures smaller, there but not as it is here now, there in a version that differs both ways, there but for its title or draft, there in one that nobody compared with this, whole with more besides, or whole. */
+type Kept = "here" | "part" | "older" | "apart" | "title" | "unknown" | "more" | "whole";
 
 /** What deleting these from this browser takes away for good. */
 function lost(kinds: Kept[]): string {
@@ -495,9 +521,11 @@ function lost(kinds: Kept[]): string {
     say("here", "It is nowhere else, so it is gone for good.", (which) => `${which} ${are(which)} nowhere else, and gone for good.`),
     say("part", "Your account has it with long steps cut and big pictures made smaller. What is missing there is only here, and gone for good.", (which) => `${which} ${are(which)} in your account with long steps cut and big pictures made smaller: what is missing there is gone for good.`),
     say("older", "Your account doesn't have it as it is here now. What is missing there is only here, and gone for good.", (which) => `${which} ${are(which)} in your account, but not as here now: what is missing there is gone for good.`),
-    say("unknown", "Your account has a later version of it, which wasn't compared with this one yet. If something is missing there, it isn't deleted.", (which) => `${which} ${are(which)} in your account in a later version, which wasn't compared yet: if something is missing there, it isn't deleted.`),
+    say("apart", "Your account has a different version of it. What is different here is only here, and gone for good.", (which) => `${which} ${are(which)} in your account in a different version: what is different here is gone for good.`),
+    say("title", "Your account has every message of it. Only its title, or the app it is about, is different there.", (which) => `${which} ${are(which)} in your account with every message: only the title, or the app it is about, is different there.`),
+    say("unknown", "Your account has a version of it that wasn't compared with this one yet. If something is missing there, it isn't deleted.", (which) => `${which} ${are(which)} in your account in a version that wasn't compared yet: if something is missing there, it isn't deleted.`),
   ].filter(Boolean);
-  return said.length ? said.join(" ") : n === 1 ? "Your account has all of it." : "Your account has all of them, whole.";
+  return said.length ? said.join(" ") : n === 1 ? `Your account has all of it${kinds[0] === "more" ? " and more" : ""}.` : "Your account has all of them, whole.";
 }
 
 /** Under a conversation of Alto's earlier chat, where the box would be: where it is, and what can be done with it. */
@@ -511,19 +539,23 @@ function Past({ kind, busy, onMove, onOpen, onDrop }: { kind: Kept; busy: boolea
             ? "Your account has this one with long steps cut and big pictures made smaller. All of it is only here."
             : kind === "older"
               ? "Your account doesn't have this one as it is here now. What is missing there is only here."
-              : kind === "unknown"
-                ? "Your account has a later version of this one. Bring this copy over to know that nothing in it is missing there."
-            : "Your account has all of this one. This is the copy in this browser."}
+              : kind === "apart"
+                ? "Your account has a different version of this one, so both stay as they are."
+                : kind === "title"
+                  ? "Your account has every message of this one. Only its title, or the app it is about, is different there."
+                  : kind === "unknown"
+                    ? "Your account has a version of this one. Bring this copy over to compare them, so that nothing in it is missing there."
+                    : `Your account has all of this${kind === "more" ? " and more" : " one"}. This is the copy in this browser.`}
       </p>
       <p className="chat-ways">
-        {kind === "whole" ? (
+        {["whole", "more", "title", "apart"].includes(kind) ? (
           <button type="button" className="outline-btn" onClick={onOpen}>Go on with it</button>
         ) : (
           <button type="button" className="outline-btn" disabled={busy} onClick={onMove}>{kind === "here" ? "Move it" : "Bring the rest over"}</button>
         )}
         <button type="button" className="muted-btn" disabled={busy} onClick={onDrop}>Delete here</button>
       </p>
-      {kind !== "whole" && <p>If you delete it: {lost([kind]).replace(/^It|^Your/, (w) => w.toLowerCase())}</p>}
+      {kind !== "whole" && kind !== "more" && <p>If you delete it: {lost([kind]).replace(/^It|^Your/, (w) => w.toLowerCase())}</p>}
     </div>
   );
 }
@@ -569,7 +601,7 @@ function List({ old, chats, open, running, onOpen }: { old?: OldList; chats: Hea
           ) : (
             <>
               {old.chats?.map((c) => (
-                <SidebarItem key={c.id} selected={c.id === old.reading} note={{ here: undefined, part: "In part", older: "In part", unknown: "Not compared", whole: "Moved" }[old.kind(c)]} onClick={() => (old.onRead(c), closeSheet())}>
+                <SidebarItem key={c.id} selected={c.id === old.reading} note={{ here: undefined, part: "In part", older: "In part", apart: "Different", title: "Details differ", unknown: "Not compared", more: "Moved", whole: "Moved" }[old.kind(c)]} onClick={() => (old.onRead(c), closeSheet())}>
                   {c.title}
                 </SidebarItem>
               ))}
