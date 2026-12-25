@@ -45,7 +45,7 @@ import { appForLaunch, noteOpen, updateNow } from "./updates";
 import { whenQuiet } from "./build-moves";
 import { firstPress, framePresses, mayBePressed, type Press, pressedIn, pressedInAlto, TELLS_PRESS, unpressed, waitsForPress } from "./first-open";
 import { holds } from "./let-go";
-import { askStart } from "./press-question";
+import { askDropChats, askReadChats, askStart } from "./press-question";
 import { say } from "./say";
 import { alreadyOffered } from "./offered";
 import { PRODUCT_NAME } from "../name";
@@ -1572,8 +1572,8 @@ export function launch(
    * token may wait for the Allow sheet, whose tap moves the focus away. It counts within TAP_MS, once.
    */
   let tappedAt = 0;
-  /** The person pressed what Chat offers for their old conversations (old-chats.ts), in this launch. */
-  let takesChats = false;
+  /** Chat's calls about the person's old conversations (old-chats.ts), in this launch. */
+  let chatsCall: ReturnType<typeof import("./old-chats").oldChats> | undefined;
   const tapWatch = declares(app.apis, "sign-in") ? setInterval(() => clickedIn(iframe) && (tappedAt = Date.now()), 250) : undefined;
   /** What may be signed of their words in it (sign-words.ts). */
   const signs = declares(app.apis, "agents") && !embed ? new Signs() : undefined;
@@ -1613,10 +1613,11 @@ export function launch(
       }
       // Chat's alone, on the person's own home file: in one shared with them it would be giving their conversations away.
       if (msg.type === "alto:old-chats") {
-        const { mayTakeChats, oldChatsCall } = await import("./old-chats");
+        const { mayTakeChats, oldChats } = await import("./old-chats");
         if (embed || !mayTakeChats(app.bundleId) || !liveFile || !(await getLiveFile(liveFile.id))?.home) return reply({ error: "forbidden", message: "Only Chat takes Alto's conversations along." });
-        takesChats ||= (msg.take !== undefined || msg.drop !== undefined) && clickedIn(iframe);
-        return oldChatsCall(app.bundleId, msg, takesChats).then(reply, (e: unknown) => reply(told(e)));
+        const asked = (question: () => Promise<boolean>) => showing(question).catch(() => false);
+        chatsCall ??= oldChats(app.bundleId, presses, { read: () => asked(() => askReadChats(app)), drop: (titles) => asked(() => askDropChats(app, titles)) });
+        return chatsCall(msg).then(reply, (e: unknown) => reply(told(e)));
       }
       // And a draft's page. A new one shows by itself as it is made (app-drafts.ts).
       if (msg.type === "alto:drafts-open" && !clickedIn(iframe)) {
