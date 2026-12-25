@@ -25,7 +25,7 @@ interface Old {
   messages: { message: ThreadMessage; parentId: string | null }[];
 }
 
-/** How long a question of Alto's to the person may stand. */
+/** How long a question of Alto's to the person may stand: before a delete, and in Safari and Firefox before Chat first reads one. */
 const PERSON_MS = 24 * 3600_000;
 
 /** Asks Alto: this message is Chat's own, not the SDK's. Nothing where no Alto answers, or one from before it. */
@@ -106,8 +106,8 @@ export interface OldChat {
   at: number;
 }
 const UNTITLED = "A conversation";
-/** What they are, the newest first: from the person's press. */
-export const listOld = async (): Promise<OldChat[]> => (await ask<{ chats: (Omit<OldChat, "title"> & { title?: string })[] }>({ take: true })).chats.map((c) => ({ ...c, title: c.title || UNTITLED }));
+/** What they are, the newest first: from the person's press, or without `waits` when they were read before in this page, which no question comes before. */
+export const listOld = async (waits = true): Promise<OldChat[]> => (await ask<{ chats: (Omit<OldChat, "title"> & { title?: string })[] }>({ take: true }, waits ? PERSON_MS : undefined)).chats.map((c) => ({ ...c, title: c.title || UNTITLED }));
 /**
  * Asks whether these may be deleted from this browser: Alto does, by its own list of them, and only what they say yes to can
  * be. Undefined where Alto's page is from before it asked (it needs a reload): then nothing is deleted.
@@ -121,7 +121,7 @@ export const dropOld = async ({ id, at }: Here): Promise<boolean> => {
 
 /** `title`: as the list has it. */
 async function chatOf(id: string, move?: true): Promise<{ head: Brought; title: string; messages: Message[]; lines: Line[] } | undefined> {
-  const { chat } = await ask<{ chat?: Old }>({ take: id, ...(move && { move }) }, 120_000);
+  const { chat } = await ask<{ chat?: Old }>({ take: id, ...(move && { move }) }, PERSON_MS);
   if (!chat) return undefined;
   const messages: Message[] = [];
   for (const m of line(chat)) messages.push(...[await messageOf(m)].filter((m) => !!m));

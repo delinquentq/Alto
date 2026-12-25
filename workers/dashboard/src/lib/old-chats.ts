@@ -28,7 +28,7 @@ export const mayTakeChats = (did: string) => did === CHAT;
 
 /** One that is here, and when it was last added to. */
 export type OldChatHere = { id: string; at: number };
-export type OldChatsAsk = { take?: undefined; drop?: undefined } | { take: true } | { take: string; move?: true } | { drop: OldChatHere[] } | { drop: OldChatHere; /** From Chat's builds to 0.0.15; nothing goes by it. */ asked?: true };
+export type OldChatsAsk = { take?: undefined; drop?: undefined } | { take: true } | { take: string; move?: true } | { drop: OldChatHere[] } | { drop: OldChatHere };
 /** What {} and a drop answer. */
 export type OldChatsHere = { here: OldChatHere[]; refused?: true; may?: boolean };
 

@@ -348,7 +348,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
   look.current = () => {
     if (!canEdit || old?.moving || dropping.current) return;
     void (async () => {
-      const chats = old?.chats && (await listOld());
+      const chats = old?.chats && (await listOld(false));
       const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld());
       setOld((o) => (o?.moving || dropping.current ? o : here.length ? { here, asked: o?.asked ?? !!kept("old-chats"), ...(chats && { chats }) } : undefined));
     })().catch(() => {});
