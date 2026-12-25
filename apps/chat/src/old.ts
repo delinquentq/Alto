@@ -110,14 +110,15 @@ const UNTITLED = "A conversation";
 export const listOld = async (waits = true): Promise<OldChat[]> => (await ask<{ chats: (Omit<OldChat, "title"> & { title?: string })[] }>({ take: true }, waits ? PERSON_MS : undefined)).chats.map((c) => ({ ...c, title: c.title || UNTITLED }));
 /**
  * Asks whether these may be deleted from this browser: Alto does, by its own list of them, and only what they say yes to can
- * be. Undefined where Alto's page is from before it asked (it needs a reload): then nothing is deleted.
+ * be. "gone": none of them is here as it was any more, so they weren't asked. "reload": Alto's page is from before it asked.
  */
-export const mayDrop = async (chats: Here[]): Promise<boolean | undefined> => (await ask<OldChatsHere>({ drop: chats }, PERSON_MS)).may;
-/** Deletes one of those from this browser, as it was when they said yes: one added to since stays. Whether it is gone. */
-export const dropOld = async ({ id, at }: Here): Promise<boolean> => {
-  const { here, refused } = await ask<OldChatsHere>({ drop: { id, at } });
-  return !refused && !here.some((c) => c.id === id);
-};
+export async function mayDrop(chats: Here[]): Promise<"yes" | "no" | "gone" | "reload"> {
+  const { may, here } = await ask<OldChatsHere>({ drop: chats }, PERSON_MS);
+  if (may === undefined) return "reload";
+  return may ? "yes" : chats.some((c) => here.some((h) => h.id === c.id && h.at === c.at)) ? "no" : "gone";
+}
+/** Deletes one of those from this browser, as it was when they said yes: one added to since stays. Whether it is gone, here or in another tab. */
+export const dropOld = async ({ id, at }: Here): Promise<boolean> => !(await ask<OldChatsHere>({ drop: { id, at } })).here.some((c) => c.id === id);
 
 /** `title`: as the list has it. */
 async function chatOf(id: string, move?: true): Promise<{ head: Brought; title: string; messages: Message[]; lines: Line[] } | undefined> {
