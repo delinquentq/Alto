@@ -349,12 +349,15 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
   const dropping = useRef(false);
   // An old tab of Alto may have gone on with one: read again when the person comes back here.
   const look = useRef(() => {});
+  /** Counts the lists the person asked for: a press brings the focus too, and what is read for that never takes the place of one. */
+  const reads = useRef(0);
   look.current = () => {
     if (!canEdit || old?.moving || dropping.current) return;
+    const turn = reads.current;
     void (async () => {
       const chats = old?.chats && (await listOld(false));
       const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld());
-      setOld((o) => (o?.moving || dropping.current ? o : here.length ? { here, asked: o?.asked ?? !!kept("old-chats"), ...(chats && { chats }) } : undefined));
+      setOld((o) => (o?.moving || dropping.current || turn !== reads.current ? o : here.length ? { here, asked: o?.asked ?? !!kept("old-chats"), ...(chats && { chats }) } : undefined));
     })().catch(() => {});
   };
   useEffect(() => {
@@ -367,6 +370,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
   const oldAgain = async (listed: boolean) => {
     const chats = listed ? await listOld() : undefined;
     const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld());
+    reads.current++;
     setOld(here.length ? { here, asked: true, ...(chats && { chats }) } : undefined);
     return chats;
   };
