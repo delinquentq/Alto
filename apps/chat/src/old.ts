@@ -25,6 +25,9 @@ interface Old {
   messages: { message: ThreadMessage; parentId: string | null }[];
 }
 
+/** How long a question of Alto's to the person may stand. */
+const PERSON_MS = 24 * 3600_000;
+
 /** Asks Alto: this message is Chat's own, not the SDK's. Nothing where no Alto answers, or one from before it. */
 function ask<T>(what: OldChatsAsk, wait = 30_000): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -104,8 +107,16 @@ export interface OldChat {
 }
 /** What they are, the newest first: from the person's press. */
 export const listOld = async (): Promise<OldChat[]> => (await ask<{ chats: (Omit<OldChat, "title"> & { title?: string })[] }>({ take: true })).chats.map((c) => ({ ...c, title: c.title || "A conversation" }));
-/** Deletes one from this browser, if nothing was added to it since `at`: only what the person said yes to, in a question that says what they lose. Whether it is gone. */
-export const dropOld = async ({ id, at }: Here): Promise<boolean> => !(await ask<OldChatsHere>({ drop: { id, at }, asked: true })).here.some((c) => c.id === id);
+/**
+ * Asks whether these may be deleted from this browser: Alto does, by its own list of them, and only what they say yes to can
+ * be. Undefined where Alto's page is from before it asked (it needs a reload): then nothing is deleted.
+ */
+export const mayDrop = async (chats: Here[]): Promise<boolean | undefined> => (await ask<OldChatsHere>({ drop: chats }, PERSON_MS)).may;
+/** Deletes one of those from this browser, as it was when they said yes: one added to since stays. Whether it is gone. */
+export const dropOld = async ({ id, at }: Here): Promise<boolean> => {
+  const { here, refused } = await ask<OldChatsHere>({ drop: { id, at } });
+  return !refused && !here.some((c) => c.id === id);
+};
 
 async function chatOf(id: string, move?: true): Promise<{ head: Brought; messages: Message[]; lines: Line[] } | undefined> {
   const { chat } = await ask<{ chat?: Old }>({ take: id, ...(move && { move }) }, 120_000);

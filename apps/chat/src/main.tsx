@@ -26,7 +26,7 @@ import type { Commands } from "../backend/src/host";
 import { answer, isCut, type Progress } from "./assistant";
 import { canDictate, dictate } from "./dictate";
 import { ACCEPT, attach } from "./files";
-import { dropOld, hereOld, idOf, listOld, moveOld, originalHere, readOld, type Here, type OldChat } from "./old";
+import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, type Here, type OldChat } from "./old";
 import { accountHas, keepOriginal, originalFile, originalHas, originalOf, placeFor } from "./original";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -305,7 +305,6 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
   // delete, as long as there are any: nothing else shows them. What the account has of each is in the list's own heads.
   const [old, setOld] = useState<{ here: Here[]; asked: boolean; chats?: OldChat[]; moving?: { done: number; all: number } }>();
   const [reading, setReading] = useState<{ chat: OldChat; messages?: Message[]; failed?: string }>();
-  const [dropping, setDropping] = useState<Here[]>();
   /** Which messages the open one's original has, once it is known. */
   const [covers, setCovers] = useState<{ of: string; messages: ReadonlySet<string> }>();
   const moved = head?.original !== undefined ? head.id : undefined;
@@ -329,6 +328,9 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     return original === at || (brought[id]?.at === at && brought[id].original === original) ? "whole" : "unknown";
   };
   const toMove = old?.here.filter((c) => kind(c) !== "whole") ?? [];
+  // Once some have moved, those the account has whole; before, all of them.
+  const whole = old?.here.filter((c) => kind(c) === "whole") ?? [];
+  const toDrop = whole.length ? whole : (old?.here ?? []);
   useEffect(() => {
     if (canEdit) void hereOld().then((here) => here.length && setOld({ here, asked: !!kept("old-chats") }), () => {});
   }, [canEdit]);
@@ -364,13 +366,15 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     }
     await oldAgain(!!old?.chats).catch(problem);
   }
-  /** Deletes these here, one by one, as the question said. What it said the account has, the account is asked for again first. */
+  /** Deletes these here, once the person said yes to Alto, one by one. What the list said the account has, the account is asked for again first. */
   async function drop(chats: Here[]) {
+    const may = await mayDrop(chats).catch((e: unknown) => (problem(e), false));
+    if (may === undefined) return setToasts([{ id: Date.now(), text: "Nothing was deleted: this Alto page is from before an update. Reload it, then delete them.", problem: true }]);
+    if (!may) return void (await oldAgain(!!old?.chats).catch(problem));
     keep("old-chats", "asked");
     // Reading a long one takes seconds.
     setToasts(chats.some((c) => kind(c) !== "here") ? [{ id: Date.now(), text: "Checking what your account has before anything is deleted…", busy: true }] : []);
-    let missing = 0;
-    let silent = 0;
+    const left = { missing: 0, added: 0, silent: 0 };
     for (const c of chats) {
       const said = kind(c);
       try {
@@ -380,14 +384,16 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
         if (compare && !now) continue;
         const has = said === "here" || (now ? await accountHas(worker, idOf(c.id), now.lines) : (await readAll(worker, idOf(c.id))).length > 0);
         if (now && !has) setChanged((ids) => [...ids, c.id]);
-        if (!has || !(await dropOld(now ? { id: c.id, at: now.at } : c))) missing++;
+        if (!has) left.missing++;
+        else if (!(await dropOld(c))) left.added++;
         else if (reading?.chat.id === c.id) setReading(undefined);
       } catch {
-        silent++;
+        left.silent++;
       }
     }
-    const kept = missing + silent;
-    setToasts(kept ? [{ id: Date.now(), text: `${chats.length === 1 ? "It wasn't" : `${conversations(kept)} ${kept === 1 ? "wasn't" : "weren't"}`} deleted: ${silent ? "your account didn't answer, so it isn't sure what it has" : "something in this browser isn't in your account"}.`, problem: true }] : [{ id: Date.now(), text: "Deleted from this browser." }]);
+    const kept = left.missing + left.added + left.silent;
+    const why = left.silent ? "your account didn't answer, so it isn't sure what it has" : left.missing ? "something in this browser isn't in your account" : "something was added since you were asked";
+    setToasts([{ id: Date.now(), ...(kept ? { text: `${chats.length === 1 ? "It wasn't" : `${conversations(kept)} ${kept === 1 ? "wasn't" : "weren't"}`} deleted: ${why}.`, problem: true } : { text: "Deleted from this browser." }) }]);
     await oldAgain(!!old?.chats).catch(problem);
   }
 
@@ -400,7 +406,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
       <Panels
         glassHeader
         headers={{ left: <span className="chat-name"><AppName /></span>, main: <Bar head={head} other={!!reading} here={!!head?.made && front?.draft === head.made.id} canEdit={canEdit} onNew={() => (setReading(undefined), go(undefined))} onSave={(h) => void originalFile(worker, h.id).then((file) => { const url = URL.createObjectURL(file); saveFile(url, `${h.title.replace(/[^\p{L}\p{N} ]+/gu, " ").trim().slice(0, 60) || "Conversation"}.jsonl`); setTimeout(() => URL.revokeObjectURL(url), 60_000); }).catch(problem)} onDelete={setDeleting} onProblem={problem} /> }}
-        left={<List old={old && (old.asked || !toMove.length) ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), onDrop: () => setDropping(old.here) } : undefined} chats={state.chats} open={open} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} />}
+        left={<List old={old && (old.asked || !toMove.length) ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} open={open} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} />}
       >
         <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? "New conversation"}>
           {reading ? (
@@ -420,7 +426,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
                 busy={!!old?.moving}
                 onMove={() => void move([reading.chat])}
                 onOpen={() => (setReading(undefined), go(idOf(reading.chat.id)))}
-                onDrop={() => setDropping([reading.chat])}
+                onDrop={() => void drop([{ id: reading.chat.id, at: reading.chat.at }])}
               />
             </>
           ) : fresh ? (
@@ -453,9 +459,6 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
       </Panels>
       <Confirm open={!!deleting} onOpenChange={(on) => !on && setDeleting(undefined)} title="Delete this conversation?" action="Delete" onAction={() => remove(deleting!)}>
         It is gone on all your devices{deleting?.original !== undefined ? ", its original too" : ""}.{deleting?.made ? ` The draft of ${deleting.made.name} stays in your Library.` : ""}{old?.here.some(({ id }) => idOf(id) === deleting?.id) ? " This browser keeps its copy from Alto's earlier chat, in the list." : ""}
-      </Confirm>
-      <Confirm open={!!dropping} onOpenChange={(on) => !on && setDropping(undefined)} title={dropping?.length === 1 ? "Delete this conversation from this browser?" : `Delete ${conversations(dropping?.length ?? 0)} from this browser?`} action="Delete" onAction={() => drop(dropping!)}>
-        {lost((dropping ?? []).map(kind))} Apps you made stay in your Library.
       </Confirm>
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
@@ -497,6 +500,9 @@ function lost(kinds: Kept[]): string {
   return said.length ? said.join(" ") : n === 1 ? "Your account has all of it." : "Your account has all of them, whole.";
 }
 
+/** The same, to read before Delete is pressed: Alto's own question can't know it. */
+const lostIf = (kinds: Kept[]) => (kinds.every((k) => k === "whole") ? lost(kinds) : `If you delete ${kinds.length === 1 ? "it" : "them"}: ${lost(kinds).replace(/^(They|One|It|Your)\b/, (w) => w.toLowerCase())}`);
+
 /** Under a conversation of Alto's earlier chat, where the box would be: where it is, and what can be done with it. */
 function Past({ kind, busy, onMove, onOpen, onDrop }: { kind: Kept; busy: boolean; onMove: () => void; onOpen: () => void; onDrop: () => void }) {
   return (
@@ -512,6 +518,7 @@ function Past({ kind, busy, onMove, onOpen, onDrop }: { kind: Kept; busy: boolea
                 ? "Your account has a later version of this one. Bring this copy over to know that nothing in it is missing there."
             : "Your account has all of this one. This is the copy in this browser."}
       </p>
+      {kind !== "whole" && <p>{lostIf([kind])}</p>}
       <p className="chat-ways">
         {kind === "whole" ? (
           <button type="button" className="outline-btn" onClick={onOpen}>Go on with it</button>
@@ -534,6 +541,8 @@ interface OldList {
   rest: boolean;
   kind: (chat: Here) => Kept;
   reading?: string;
+  /** Those that Delete is for. */
+  toDrop: Here[];
   onShow: () => void;
   onRead: (chat: OldChat) => void;
   onMove: () => void;
@@ -569,7 +578,10 @@ function List({ old, chats, open, running, onOpen }: { old?: OldList; chats: Hea
               ))}
               {!old.chats && <SidebarItem icon={Clock01Icon} onClick={old.onShow}>Show {conversations(old.here.length)}</SidebarItem>}
               {old.toMove > 0 && <SidebarItem icon={CloudUploadIcon} onClick={old.onMove}>{old.rest ? `Bring the rest of ${old.toMove} over` : `Move ${old.toMove} to your account`}</SidebarItem>}
-              <SidebarItem icon={Delete02Icon} onClick={old.onDrop}>Delete {old.here.length === 1 ? "it" : `all ${old.here.length}`} here</SidebarItem>
+              <SidebarItem icon={Delete02Icon} onClick={old.onDrop}>
+                {old.toDrop.length < old.here.length ? `Delete the ${old.toDrop.length} that moved` : `Delete ${old.here.length === 1 ? "it" : `all ${old.here.length}`} here`}
+              </SidebarItem>
+              <p className="chat-none">{lostIf(old.toDrop.map(old.kind))} Apps you made stay in your Library.</p>
             </>
           )}
         </SidebarGroup>
