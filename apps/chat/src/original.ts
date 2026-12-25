@@ -137,7 +137,7 @@ async function mayReplace(there: Listed["lines"], lines: Line[]): Promise<boolea
 
 /**
  * Where these lines go, which this browser has of `at`: nothing is sent yet. Not `send`: the account's original of `at`
- * has all of them already. Else they are sent as of `at`, which is later than this browser's where the account has an
+ * has every message already, and keeps its own title and draft, as nobody knows which are newer. Else they are sent as of `at`, which is later than this browser's where the account has an
  * original of that time or a later one.
  *
  * `refused`: a delete here was, as what the account has stored isn't these lines. Then what it noted at the move isn't
@@ -146,9 +146,8 @@ async function mayReplace(there: Listed["lines"], lines: Line[]): Promise<boolea
 export async function placeFor(worker: LiveWorker, chat: string, at: number, lines: Line[], refused: boolean): Promise<{ at: number; send: boolean; found: Found }> {
   const had = await inAccount(worker, chat, lines, refused);
   if (had.at < 0) return { at, send: true, found: "missing" };
-  if (had.found === "all" || had.found === "more") return { ...had, send: false };
+  if (had.found !== "missing") return { ...had, send: false };
   if (await mayReplace((await listed(worker, chat)).lines, lines)) return { at: Math.max(at, had.at + 1), send: true, found: had.found };
-  if (had.found === "title") return { ...had, send: false };
   throw new CloudError("differs", DIFFERS, 0, { at: had.at });
 }
 
