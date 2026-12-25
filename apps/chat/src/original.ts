@@ -137,8 +137,8 @@ async function mayReplace(there: Listed["lines"], lines: Line[]): Promise<boolea
 
 /**
  * Where these lines go, which this browser has of `at`: nothing is sent yet. Not `send`: the account's original of `at`
- * has every message already, and keeps its own title and draft, as nobody knows which are newer. Else they are sent as of `at`, which is later than this browser's where the account has an
- * original of that time or a later one.
+ * has every message already, and keeps its own title and draft, as nobody knows which are newer. Else they are sent as of
+ * `at`, which is later than this browser's where the account has an original of that time or a later one.
  *
  * `refused`: a delete here was, as what the account has stored isn't these lines. Then what it noted at the move isn't
  * believed: where that is right and what is stored isn't, a picture there is damaged or gone, and all of it is sent again.
