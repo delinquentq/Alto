@@ -623,6 +623,15 @@ function PressDialog({ prompt }: { prompt: PressPrompt }) {
   return (
     <Dialog onClose={() => answer(false)} heading={prompt.ask.heading} icon={<AppIcon name={prompt.name} icon={prompt.icon} appKey={prompt.appKey} />} description={<p>{prompt.by}</p>}>
       <p className={noticeLine}>{prompt.ask.text}</p>
+      {prompt.ask.list && (
+        <ul className={`${noticeLine} text-foreground! list-none p-0`}>
+          {prompt.ask.list.map((line, i) => (
+            <li key={i} className="truncate">
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className={dialogActions}>
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Not now
