@@ -104,24 +104,52 @@ async function putLine(worker: LiveWorker, path: string, bytes: Uint8Array<Array
 }
 
 /**
- * Of when the account is to have these lines, which this browser has of `at`; nothing is sent yet. Later than `at` where
- * the account has an original of that time or a later one: a new title or draft doesn't count as adding to a
- * conversation, so its time stayed.
- *
- * Another browser may have a copy of the same conversation, an older one or one that went on otherwise. So one here takes
- * the place of the account's only with every message that one has, each as it is there.
+ * What the account's original has of the lines here: every message as it is here, and either nothing else ("all"), more
+ * messages too ("more"), or another title or draft ("title"); or not every message ("missing").
+ */
+export type Found = "all" | "more" | "title" | "missing";
+
+/**
+ * Is everything here in the account? What a delete asks. `stored`: by what is stored now, worked out anew, not by what was
+ * noted when it moved. `at`: of when the account's is, -1 for none. Throws when it doesn't answer.
+ */
+export async function inAccount(worker: LiveWorker, chat: string, lines: Line[], stored: boolean): Promise<{ at: number; found: Found }> {
+  const { at, lines: there } = await listed(worker, stored ? `${chat}?check` : chat);
+  const [head, ...messages] = lines;
+  const sums = new Map(there.slice(1).map((l) => [l.message, l.sum]));
+  if (!head || !there.length) return { at, found: "missing" };
+  for (const { message, value } of messages) if (sums.get(message) !== (await sumOf(value))) return { at, found: "missing" };
+  // The first line also says when the conversation was last added to, which nobody loses.
+  if (there[0]!.sum !== (await sumOf(head.value))) {
+    const named = (value: unknown) => ({ title: (value as Named).title, custom: (value as Named).custom });
+    if (!(await same(named(untag(await (await get(worker, `/old/${chat}/0`)).json())), named(head.value)))) return { at, found: "title" };
+  }
+  return { at, found: sums.size > messages.length ? "more" : "all" };
+}
+type Named = { title?: unknown; custom?: unknown };
+
+/** May what is here take the place of the account's? What a move asks. Only with every message that one has, each as it was noted there: another browser's copy may be older, or have gone on otherwise. */
+async function mayReplace(there: Listed["lines"], lines: Line[]): Promise<boolean> {
+  const here = new Map(lines.map((l) => [l.message, l.value]));
+  for (const { message, sum } of there.slice(1)) if (!here.has(message) || (await sumOf(here.get(message))) !== sum) return false;
+  return true;
+}
+
+/**
+ * Where these lines go, which this browser has of `at`: nothing is sent yet. Not `send`: the account's original of `at`
+ * has all of them already. Else they are sent as of `at`, which is later than this browser's where the account has an
+ * original of that time or a later one.
  *
  * `refused`: a delete here was, as what the account has stored isn't these lines. Then what it noted at the move isn't
  * believed: where that is right and what is stored isn't, a picture there is damaged or gone, and all of it is sent again.
  */
-export async function placeFor(worker: LiveWorker, chat: string, at: number, lines: Line[], refused: boolean): Promise<number> {
-  const had = await listed(worker, chat);
-  if (had.at < 0) return at;
-  const stored = refused ? (await listed(worker, `${chat}?check`)).lines : had.lines;
-  if (had.at >= at && (await sameLines(stored, lines))) return had.at;
-  const here = new Map(lines.map((l) => [l.message, l.value]));
-  for (const { message, sum } of had.lines.slice(1)) if (!here.has(message) || (await sumOf(here.get(message))) !== sum) throw new CloudError("differs", DIFFERS);
-  return Math.max(at, had.at + 1);
+export async function placeFor(worker: LiveWorker, chat: string, at: number, lines: Line[], refused: boolean): Promise<{ at: number; send: boolean; found: Found }> {
+  const had = await inAccount(worker, chat, lines, refused);
+  if (had.at < 0) return { at, send: true, found: "missing" };
+  if (had.found === "all" || had.found === "more") return { ...had, send: false };
+  if (await mayReplace((await listed(worker, chat)).lines, lines)) return { at: Math.max(at, had.at + 1), send: true, found: had.found };
+  if (had.found === "title") return { ...had, send: false };
+  throw new CloudError("differs", DIFFERS, 0, { at: had.at });
 }
 
 /** Sends the lines, and answers their sums and of when they are: the account has each whole then, as it worked out itself. */
@@ -158,17 +186,7 @@ async function keepLines(worker: LiveWorker, chat: string, at: number, lines: Li
   return sums;
 }
 
-/** Whether the account has each of these lines whole and no other, as it works out now from what it has stored. Throws when it doesn't answer. */
-export const accountHas = async (worker: LiveWorker, chat: string, lines: Line[]): Promise<boolean> => sameLines((await listed(worker, `${chat}?check`)).lines, lines);
-
 const sumOf = async (value: unknown) => hex(await crypto.subtle.digest("SHA-256", await written(value)));
-
-/** Whether these are the lines the account named. The first says when the conversation was last added to, so that is compared too. */
-async function sameLines(there: Listed["lines"], lines: Line[]): Promise<boolean> {
-  if (!lines.length || there.length !== lines.length) return false;
-  for (const [n, { message, value }] of lines.entries()) if (there[n]!.message !== message || there[n]!.sum !== (await sumOf(value))) return false;
-  return true;
-}
 
 async function get(worker: LiveWorker, path: string): Promise<Response> {
   const res = await reach(worker, path);
