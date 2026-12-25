@@ -330,12 +330,16 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
     // It holds as long as neither changed. A new title leaves the time as it was, so the list's is looked at too.
     const as = compared[id];
     const title = old?.chats?.find((c) => c.id === id)?.title;
-    if (as?.at === at && as.original === original && (title === undefined || title === as.title)) return as.found === "all" ? "whole" : as.found === "missing" ? "older" : as.found;
-    // The account's may be another browser's.
-    return original < at ? "older" : "unknown";
+    const same = as?.at === at && as.original === original;
+    if (same && (title === undefined || title === as.title)) return as.found === "all" ? "whole" : as.found === "missing" ? "older" : as.found;
+    // Safari forgets what was compared when it quits. One of the same time is the one that moved from here; a later one may
+    // be another browser's. A delete asks the account in any case.
+    return original < at ? "older" : original === at && !same ? "whole" : "unknown";
   };
   const isIn = (c: Here) => ["whole", "more"].includes(kind(c));
   const toMove = old?.here.filter((c) => !isIn(c) && !["title", "apart"].includes(kind(c))) ?? [];
+  /** Those that are only in this browser: what Chat offers to move by itself. */
+  const onlyHere = old?.here.filter((c) => kind(c) === "here") ?? [];
   // Once some have moved, those the account has whole; before, all of them.
   const whole = old?.here.filter(isIn) ?? [];
   const toDrop = whole.length ? whole : (old?.here ?? []);
@@ -432,7 +436,7 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
       <Panels
         glassHeader
         headers={{ left: <span className="chat-name"><AppName /></span>, main: <Bar head={head} other={!!reading} here={!!head?.made && front?.draft === head.made.id} canEdit={canEdit} onNew={() => (setReading(undefined), go(undefined))} onSave={(h) => void originalFile(worker, h.id).then((file) => { const url = URL.createObjectURL(file); saveFile(url, `${h.title.replace(/[^\p{L}\p{N} ]+/gu, " ").trim().slice(0, 60) || "Conversation"}.jsonl`); setTimeout(() => URL.revokeObjectURL(url), 60_000); }).catch(problem)} onDelete={setDeleting} onProblem={problem} /> }}
-        left={<List old={old && (old.asked || !toMove.length) ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} open={open} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} />}
+        left={<List old={old && (old.asked || !onlyHere.length) ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} open={open} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} />}
       >
         <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? "New conversation"}>
           {reading ? (
@@ -457,11 +461,11 @@ function Chats({ state, commands, connection, canEdit, worker }: { state: State;
             </>
           ) : fresh ? (
             <Hello canEdit={canEdit} onPick={(text) => void ask(text, [])}>
-              {old && !old.asked && toMove.length > 0 && (
-                <Notice icon={Clock01Icon} title={`Move your ${conversations(toMove.length)} from Alto's earlier chat here?`}>
+              {old && !old.asked && onlyHere.length > 0 && (
+                <Notice icon={Clock01Icon} title={`Move your ${conversations(onlyHere.length)} from Alto's earlier chat here?`}>
                   <p>They are only in this browser. Moved to your account, they are on all your devices, with every step and picture. This browser keeps its copy until you delete it.</p>
                   <p className="chat-ways">
-                    <button type="button" className="outline-btn" onClick={() => void move(toMove)}>Move them</button>
+                    <button type="button" className="outline-btn" onClick={() => void move(onlyHere)}>Move them</button>
                     <button type="button" className="muted-btn" onClick={() => (keep("old-chats", "asked"), setOld({ ...old, asked: true }))}>Not now</button>
                   </p>
                 </Notice>
